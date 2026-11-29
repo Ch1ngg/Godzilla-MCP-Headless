@@ -61,6 +61,12 @@ cd Godzilla-MCP-Headless
 
 准备 `godzilla.jar`：放在任意目录，通过 `GZ_HOME` 指向（脚本自动探测 `./godzilla` → `~/Godzilla` → 当前目录）。
 
+### AI 一句话远程安装插件模板
+
+把下面这段发给具备终端工具的 AI，替换方括号内容即可（仅远程登记插件，不配置或启动 MCP 服务）：
+
+> 请使用 [SSH 私钥路径或现有 SSH 配置] 通过 SSH 连接 [远程用户@VPS地址:端口]，在远程 [Ubuntu/Debian] 系统上执行 `git clone https://github.com/Ch1ngg/Godzilla-MCP-Headless.git [远程安装目录]`，再从该仓库 Release 下载或按 README 构建 Godzilla-MCP-Headless JAR 并放到 [远程插件绝对路径]，使用仓库中的 `scripts/plugin.py` 或直接通过 sqlite3 将该 JAR 的绝对路径写入 [远程 data.db 绝对路径] 的 `plugin` 表，最后查询远程数据库确认登记成功并汇报结果；不要启动 JVM 或哥斯拉 GUI，不要安装 xvfb，也不要擅自重启远程哥斯拉或 MCP 进程。
+
 ### 1. stdio 模式（推荐：Claude Desktop / Claude Code / Cursor）
 
 客户端拉起进程、走标准输入输出：无需端口、无需常驻服务。
@@ -140,7 +146,7 @@ sqlite3 data.db "DELETE FROM plugin WHERE pluginJarFile='/opt/gz/plugins/MyPlugi
 ```
 
 > 注意：始终使用**绝对路径**（相对路径按哥斯拉进程工作目录解析）；目标 jar 不存在时哥斯拉会静默跳过（日志 `no found`）；修改后重启哥斯拉生效。
-> 如果必须用 JVM 方式注册（`Db.addPlugin`），注意哥斯拉核心初始化会读取屏幕尺寸，无显示的 Linux 上先装 `xvfb`（`xvfb-run java ...`）；上述 A/B/C 三条路线均无此限制（A 也是通过核心库调用，但运行在已有虚拟显示的环境里；B/C 完全不需要）。
+> 这里仅指**向 `data.db` 登记插件 JAR**：B/C 不启动 JVM，完全不需要图形界面或 `xvfb`；A 依赖已经运行的 MCP 服务，因此仍受下述 MCP 运行环境要求约束。
 
 ---
 
@@ -170,12 +176,44 @@ sqlite3 data.db "DELETE FROM plugin WHERE pluginJarFile='/opt/gz/plugins/MyPlugi
 支持的完整矩阵（与哥斯拉核心生成器逐字节一致）：
 `JAVA_AES_BASE64/RAW`（suffix: jsp/jspx）、`PHP_XOR_BASE64/RAW`、`PHP_EVAL_XOR_BASE64`、`CSHAP_AES_BASE64/RAW`（suffix: aspx/asmx/ashx）、`CSHAP_ASMX_AES_BASE64`、`CSHAP_EVAL_AES_BASE64`、`ASP_XOR_BASE64/RAW`、`ASP_BASE64/RAW`、`ASP_EVAL_BASE64`。
 
+### 原生连接配置（add_shell / connect_shell）
+
+两个工具都支持原生添加 Shell 表单的编码、请求、代理、备注和分组字段。`add_shell` 总是保存；`connect_shell` 仅在 `save=true` 时保存。SOCKS5 代理示例：
+
+```json
+{ "name": "connect_shell", "arguments": {
+    "url": "http://target/shell.php", "password": "pass123", "secretKey": "0123456789abcdef",
+    "payload": "PhpDynamicPayload", "cryption": "PHP_XOR_BASE64",
+    "encoding": "UTF-8", "headers": "User-Agent: Mozilla/5.0\nX-Custom: value",
+    "reqLeft": "", "reqRight": "", "connTimeout": 60000, "readTimeout": 60000,
+    "proxyType": "SOCKS", "proxyHost": "127.0.0.1", "proxyPort": 1080,
+    "remark": "内网 PHP", "groupId": "intranet", "save": true } }
+```
+
+| 可选参数 | 原生含义 / 默认值 |
+|---|---|
+| `encoding` | `UTF-8`；完整候选由 `get_env_config` 返回 |
+| `headers` | 自定义请求头，每行一个 `Header: value` |
+| `reqLeft` / `reqRight` | 请求体左右追加数据，默认空 |
+| `connTimeout` / `readTimeout` | 连接/读取超时，毫秒，默认 `60000` |
+| `proxyType` | `NO_PROXY`（默认）/ `HTTP` / `SOCKS` / `GLOBAL_PROXY`；SOCKS5 填 `SOCKS` |
+| `proxyHost` / `proxyPort` | 代理地址，默认 `127.0.0.1:8888` |
+| `remark` | 数据库备注 |
+| `groupId` | 保存后的原生分组 ID |
+
+这些配置同时进入会话配置缓存，PHP 会话失效后的自动重建不会退回直连或 `UTF-8`；从数据库加载的连接也保留全部原生字段。`list_sessions` 显示当前编码与代理，`get_env_config` 返回编码和代理候选。
+
 ### 注意事项
 
+- **PHP 会话自动恢复**：目标工具每次调用前通过 `Payload.test()` 探活；PHP 会话过期、回包为空或连接失效时，使用已缓存凭据或数据库配置原位重建，无需删除 `GodzillaCache`。探活只用于执行前检查，不会在空回包后盲目重放业务命令。`real_cmd` 的远程终端仍绑定原 PHP 会话，过期后需重新 `start`。
+- **Base64 返回**：`exec_command`、`list_files`、`process_list`、`network_info` 的文本结果需要 Base64 解码；`read_file` 面向二进制内容，同样返回 Base64。
+- **数据库**：`exec_sql` / `list_databases` 使用原生类型 `mysql/sqlserver/oracle/postgresql/sqlite`；`execType` 为 `select/update`，`dbName` 映射 `currentDb`，`dbCharset` 默认 `UTF-8`。`list_databases` 的 `dbType/host/port/username` 均为必填，SQLite 端口可传 `0`。
+- **文件编码与大文件**：`write_file` 支持可选 `encoding`；大文件按原生 1 MiB 分块和逐块异常重试处理，短块、空响应或非精确 `ok` 不会报告成功。
 - **exec_command（Java 载荷）**：单进程 + 参数拆分语义，复合命令需包一层 shell：`/bin/sh -c "id; echo OK"`；PHP 载荷可直接 `;` 串联。
-- **exec_code（PHP / ASP 载荷）**：PHP 依赖目标 `output_buffering > 0`（主流发行版默认 4096；PHP-CLI 内置服务器需 `-d output_buffering=4096`）。
+- **exec_code（PHP / ASP 载荷）**：PHP 依赖目标 `output_buffering > 0`（主流发行版默认 4096；PHP-CLI 内置服务器需 `-d output_buffering=4096`）。代码输出和数据库配置枚举均按 Shell 连接编码解码。
 - **内存马**：Java 用 `memory_shell_inject`（支持 `AES_BASE64/AES_RAW/Behinder/Cknife/ReGeorg`），注入后可用同密码/密钥以 `JAVA_AES_BASE64` 连接；Servlet 型用 `memory_shell_list/unload` 管理，Filter 型用 `filter_shell_*` 管理；C#/.NET（IIS）用 `csharp_memory_shell`。
-- **real_cmd（虚拟终端）**：需要目标支持并发请求（Apache / PHP-FPM / 多 worker php -S）；单进程 php -S 会被长挂终端请求独占（上游插件机制如此）。
+- **real_cmd（虚拟终端）**：每个目标最多一个活动会话，后台每 1000ms 保活并缓冲输出，`read` 只消费本地缓冲，终止后的最终输出会保留到读取。目标需要支持并发请求（Apache / PHP-FPM / 多 worker php -S）；单进程 php -S 会被长挂终端请求独占（上游插件机制如此）。远端 PHP 会话本身过期后需重新 `start`。
+- **断开与删除**：`disconnect_shell` / `remove_shell` 会调用原生 `Payload.close()`，同时结束本地 `real_cmd` 保活线程。
 
 ---
 
@@ -223,6 +261,19 @@ mvn -q package          # 依赖来自 Maven Central，无需手工准备 lib/
 ## 自测（可选）
 
 ```bash
+# 无 PHP 依赖：模拟 PHP 会话失效，验证同进程自动重连且命令不重复执行
+python3 test/session_reconnect_test.py
+
+# 无 PHP 依赖：真实 SOCKS5 转发、GBK、请求配置持久化及重连配置保持
+python3 test/shell_config_test.py
+
+# 无 PHP 依赖：共享语义、数据库/PHP 协议、大文件和 real_cmd 保活回归
+python3 test/shared_regression_test.py
+python3 test/native_protocol_test.py
+python3 test/big_file_test.py
+python3 test/real_cmd_test.py
+
+# 真实目标全链路冒烟
 python3 test/smoke_test.py "http://127.0.0.1:18080/gz/shell.jsp" "pass123" "0123456789abcdef"
 ```
 
@@ -240,6 +291,7 @@ python3 test/smoke_test.py "http://127.0.0.1:18080/gz/shell.jsp" "pass123" "0123
 
 ## 变更记录（摘要）
 
+- **v1.4.1**：补齐原生 Shell 编码/请求/代理/分组配置及重连保持；修复 PHP 会话自动恢复、数据库参数、大文件完整性、real_cmd 后台保活、God Mode、业务重放和 PHP/C# 原生调用语义；新增六项无 PHP 依赖协议回归。
 - **v1.4.0**：工具集 50 → 56，Windows/.NET 补全（`mimikatz` / `petit_potam` / `shellcode_load` / `windows_privesc` / `sharp_web` / `csharp_memory_shell`）；`zip` / `port_scan` / `real_cmd` 增加 C# 载荷分支；新增 Windows 启动脚本（`run-http.bat` / `run-stdio.bat`）。
 - **v1.3.0**：工具集 44 → 50，`real_cmd` 虚拟终端（PHP/Java/C#）与 5 个 PHP 专属工具（`php_ps` / `php_webshell_scan` / `php_bypass_open_basedir` / `php_bypass_disable_functions` / `php_attack_fpm`）；会话凭据原位重建与错误可读性修复。
 - **v1.2.2**：修复 HTTP 模式未初始化核心注册表（连接类工具不可用）；启动日志如实显示绑定地址；macOS 默认隐藏 Dock 图标。
@@ -255,7 +307,7 @@ python3 test/smoke_test.py "http://127.0.0.1:18080/gz/shell.jsp" "pass123" "0123
 
 **Q：stdio 模式的进程"退出"了？** stdio 服务器跟随客户端生命周期，属正常设计；需要常驻请用 HTTP 模式。
 
-**Q：Linux 无显示环境跑不起来？** 装 `xvfb`（`apt install xvfb`）即可，脚本在无 `DISPLAY` 时自动改用 `xvfb-run`（原因：哥斯拉核心初始化会读取屏幕尺寸）。
+**Q：Linux VPS 必须安装 `xvfb` 吗？** 只用上面的 B/C 方式登记插件时不需要；运行 MCP 或哥斯拉核心时，无 `DISPLAY` 的 Linux 需要 `xvfb`，因为 `ApplicationContext` 类加载时会通过 AWT `Toolkit.getScreenSize()` 读取屏幕尺寸。安装后（Debian/Ubuntu：`apt install xvfb`），启动脚本会在无 `DISPLAY` 时自动使用 `xvfb-run`；这不是启动哥斯拉 GUI。
 
 **Q：macOS 下跑 stdio/HTTP 会闪出 java 的 Dock 图标？** 哥斯拉核心初始化会读取屏幕尺寸并触发 AWT 注册（不是启动 GUI）；v1.2.2 起启动脚本在 macOS 默认附加 `-Dapple.awt.UIElement=true`，Dock 图标不再出现且功能不受影响；自定义 JVM 参数可用 `JAVA_OPTS` 环境变量。
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.4.1 (2026-11-29)
+
+### 新增
+- **原生 Shell 连接配置补齐**：`add_shell` / `connect_shell` 新增 `encoding`、`headers`、`reqLeft`、`reqRight`、`connTimeout`、`readTimeout`、`proxyType`、`proxyHost`、`proxyPort`、`remark`、`groupId`；代理类型与官方一致（`NO_PROXY` / `HTTP` / `SOCKS` / `GLOBAL_PROXY`，SOCKS5 使用 `SOCKS`）
+- 完整连接配置纳入自动重连；数据库加载的连接同样缓存配置，`list_sessions` 显示编码/代理，`get_env_config` 新增编码和代理候选
+- 新增 `shell_config_test.py`：真实 SOCKS5 转发、GBK 回显、请求头、数据库持久化及会话重建后的配置保持回归
+
+### 修复
+- **共享原生语义**：`list_shells` / `resources/list` 去除表头伪记录并修正 Payload 索引；空白连接配置按原生表单拒绝；JSP 生成支持 God Mode Unicode；断开/删除调用 `Payload.close()`；业务响应异常不再整体重放命令或文件传输；`exec_code` / `enum_database_conn` 按连接编码解码
+- **数据库**：`exec_sql` 修正 `execType/currentDb/dbCharset` 映射并支持 `select/update`，统一 `sqlserver` 类型；`list_databases` 修正必填参数、官方五种数据库查询、SQLite 和 PostgreSQL 模板过滤
+- **文件完整性**：`download_file` 严格校验每块长度、空文件和异常重试；`big_file_upload` 改流式 1 MiB 分块，仅接受精确 `ok`，删除 `position=-1` 伪结束请求，空文件通过实际上传创建；`write_file` 支持原生编码
+- **PHP / 网络**：`port_scan` 使用原生主机/CIDR 展开逐 IP 扫描；`zip` 拒绝未知 action；Webshell 扫描保留错误并去重；`open_basedir` 仅原生 `ok` 才报告成功；`php_bypass_disable_functions` 的 `mode/cmd` 恢复可选
+- **real_cmd**：新增 1000ms 后台保活、固定 Payload、读写及响应处理互斥和字节输出缓冲；`read` 不再触发远端轮询，跨块字符按连接编码增量解码，终止输出保留到消费；同一目标通过原子预留限制一个活动终端
+- **高级工具原生语义**：`csharp_memory_shell` 的两个 bypass 不再强制要求密码/密钥；`windows_privesc` 的 `variant/cmd` 改为可选，Bad/Efs 默认命令恢复 `cmd /c whoami`，Lemon 不再要求无效 `cmd`；原始 `shellcode_load` 默认 `readWaitMs` 恢复官方 `0`
+- **PHP 会话过期后所有目标工具返回空回包**：缓存的 `Payload` 在每次工具调用前先执行无副作用的 `test()` 探活；失效或异常时通过已缓存凭据（无数据库记录也可）或数据库配置原位重建，不再要求重启 MCP 进程。探活失败不会直接重放业务命令，避免无输出的写操作重复执行
+- 新增无 PHP 依赖的会话失效、原生配置、共享语义、数据库/PHP 协议、大文件和 `real_cmd` 保活回归测试
+
 ## v1.4.0 (2026-10-10)
 
 ### 新增（工具集 50 → 56，Windows / .NET 补全）
